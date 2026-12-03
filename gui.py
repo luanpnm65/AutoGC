@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import queue
+import os
 import subprocess
 import sys
 import threading
@@ -11,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import emulator
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 
 
 class AutoGCGui:
@@ -303,7 +304,14 @@ class AutoGCGui:
         key = self._selected_key()
         if not key:
             raise ValueError("Chưa có instance BlueStacks. Hãy làm mới danh sách hoặc nhập mã instance.")
-        command = [sys.executable, str(ROOT / "autoplay.py"), "--instance", key, "--mode", self.mode.get(), "--seconds", str(seconds)]
+        if getattr(sys, "frozen", False):
+            worker = ROOT / "AutoGC-worker.exe"
+            if not worker.is_file():
+                raise FileNotFoundError("Thiếu AutoGC-worker.exe. Hãy giải nén toàn bộ thư mục AutoGC.")
+            command = [str(worker)]
+        else:
+            command = [sys.executable, "-u", str(ROOT / "autoplay.py")]
+        command += ["--instance", key, "--mode", self.mode.get(), "--seconds", str(seconds)]
         if self.tap_enabled.get():
             command.append("--tap")
         command.append("--auto-captcha" if self.captcha_enabled.get() else "--no-auto-captcha")
@@ -332,7 +340,7 @@ class AutoGCGui:
             return
         self._append_log(f"Khởi chạy ({mode}): {' '.join(command)}")
         try:
-            self.bot_process = subprocess.Popen(command, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)
+            self.bot_process = subprocess.Popen(command, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1, env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except Exception as exc:
             messagebox.showerror("Không khởi chạy được AutoGC", str(exc), parent=self.root)
             return
@@ -383,6 +391,9 @@ class AutoGCGui:
 def main():
     if sys.platform != "win32":
         print("Giao diện AutoGC và điều khiển BlueStacks được thiết kế để chạy trên Windows.", file=sys.stderr)
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AutoGC.Desktop")
     root = tk.Tk()
     AutoGCGui(root)
     root.mainloop()
