@@ -5,6 +5,7 @@ Tool Python đọc màn hình Grow Castle để đánh wave tiếp theo, Skip 30
 ## 1. Cài đặt
 
 - **Windows** với Python 3.10 trở lên. Chế độ đọc video dùng Windows Media Foundation.
+- Giao diện desktop dùng Tkinter (đã có sẵn trong bản Python cài từ python.org trên Windows), không cần cài thêm thư viện giao diện.
 - **BlueStacks 5** cho chế độ chạy trực tiếp:
   - Trong **Settings → Display**: chọn **Landscape**, độ phân giải **1280 × 720 (16:9)** và **240 DPI** cho từng instance để khớp với ảnh mẫu trong `video2.mp4`.
   - Trong **Settings → Advanced**: bật **Android Debug Bridge (ADB)** cho mọi instance cần chạy auto.
@@ -18,7 +19,19 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-## 2. Chạy thử trên video
+## 2. Giao diện desktop AutoGC
+
+Mở PowerShell tại thư mục dự án và chạy:
+
+```powershell
+.\.venv\Scripts\python.exe gui.py
+```
+
+Giao diện cho phép làm mới/chọn instance, **mở BlueStacks 5 trực tiếp** (gọi `HD-Player.exe --instance <mã>`), chọn chế độ Wave/Replay/Skip, chạy hoặc dừng AutoGC và xem nhật ký trực tiếp. Nếu BlueStacks không tự được tìm thấy, dùng nút **Chọn** để chỉ định `HD-Player.exe`; danh sách instance có thể nhập tay bằng mã như `Pie64` hoặc `Pie64_1`.
+
+Mặc định giao diện chạy ở chế độ **xem trước**, không gửi thao tác chạm. Chỉ bật **Gửi thao tác chạm thật** khi đã mở Grow Castle và muốn AutoGC điều khiển game; giao diện sẽ hỏi xác nhận trước khi bắt đầu.
+
+## 3. Chạy thử trên video
 
 ```powershell
 .\.venv\Scripts\python.exe autoplay.py --video video2.mp4
@@ -29,7 +42,7 @@ python -m venv .venv
 - `video2.mp4` có đoạn đánh wave, xem quảng cáo nhận vàng và chơi Replay. Auto play in các hành động dự kiến với tiền tố `PREVIEW`.
 - `video1.mp4` có ba lượt CAPTCHA. `captcha.py` in thời gian, vị trí cốc ban đầu, vị trí dự đoán cuối và số khung hình hỗ trợ dự đoán.
 
-## 3. Chạy trên BlueStacks 5
+## 4. Chạy trên BlueStacks 5
 
 Tool **tự động dò đường dẫn cài đặt BlueStacks 5** (`HD-Adb.exe` và `bluestacks.conf`) qua Windows Registry, tiến trình đang chạy và các ổ đĩa (`C:`, `D:`, `E:`, ...) kể cả khi bạn cài ở ổ đĩa/thư mục tùy chỉnh. Tool cũng **tự động `adb connect`** tới cổng TCP hiện hành (`status.adb_port`) của từng instance.
 
@@ -83,7 +96,7 @@ Nếu bạn dùng bản BlueStacks 5 di động không ghi Registry, có thể c
 
 Chỉ `--tap` mới gửi thao tác bấm. Mỗi instance có khóa phiên riêng (`.autoplay-*.lock`) và nhật ký nâng cấp riêng (`.hero-upgrade-*.json` hoặc `.tower-upgrade-*.json`) theo tên instance nên nhiều phiên chạy song song không xung đột nhau, kể cả khi BlueStacks đổi cổng ADB động sau lần khởi động lại. Trước mỗi cú bấm, tool đều xác nhận Grow Castle đang là ứng dụng hiển thị trên thiết bị đó. Dùng `Ctrl+C` để dừng hoặc thêm `--seconds 60` để giới hạn thời gian chạy.
 
-## 4. Auto play hoạt động thế nào
+## 5. Auto play hoạt động thế nào
 
 | Tình huống | Hành động |
 | --- | --- |
@@ -197,7 +210,7 @@ Nếu một lượt tráo quá chồng lấp chưa đủ độ tin cậy hoặc 
 .\.venv\Scripts\python.exe bluestacks_captcha.py --instance Pie64 --tap
 ```
 
-## 5. Chạy trên LDPlayer 9
+## 6. Chạy trên LDPlayer 9
 
 Nếu vẫn muốn chạy trên LDPlayer 9, thêm `--emulator ldplayer` hoặc truyền đường dẫn `--ldconsole` như trước:
 
@@ -207,7 +220,7 @@ Nếu vẫn muốn chạy trên LDPlayer 9, thêm `--emulator ldplayer` hoặc t
 .\.venv\Scripts\python.exe ldplayer_captcha.py --index 0 --tap
 ```
 
-## 6. Tổng hợp nhanh các cờ dòng lệnh (`autoplay.py`)
+## 7. Tổng hợp nhanh các cờ dòng lệnh (`autoplay.py`)
 
 | Nhóm | Cờ | Mặc định | Tác dụng ngắn gọn |
 | --- | --- | --- | --- |
