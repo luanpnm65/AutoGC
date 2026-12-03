@@ -258,3 +258,28 @@ Nếu vẫn muốn chạy trên LDPlayer 9, thêm `--emulator ldplayer` hoặc t
 # Treo Replay trên cửa sổ Pie64_1 + xem quảng cáo + tự nâng Tháp khi đủ 50 kim cương trắng
 .\.venv\Scripts\python.exe autoplay.py --instance Pie64_1 --mode replay --tap --upgrade-tower 50
 ```
+
+## Đóng gói Windows và ghim taskbar
+
+Trên Windows có Python 3.12, chạy tại thư mục dự án:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
+```
+
+Hoặc chạy workflow **Build Windows app** trong GitHub Actions và tải artifact
+**AutoGC-Windows**. Script tạo `dist\AutoGC-Windows.zip` gồm giao diện
+`AutoGC.exe`, tiến trình auto `AutoGC-worker.exe` và thư mục `_internal`.
+Máy sử dụng bản đóng gói không cần cài Python, nhưng vẫn cần BlueStacks và bật ADB.
+
+Giải nén **toàn bộ** ZIP vào thư mục cố định có quyền ghi, ví dụ
+`%LOCALAPPDATA%\AutoGC`. Không chạy ngay bên trong ZIP hoặc chỉ sao chép mỗi
+`AutoGC.exe`. Mở `AutoGC.exe`, nhấp phải biểu tượng trên taskbar và chọn
+**Pin to taskbar / Ghim vào thanh tác vụ** (có thể cần nhấp phải tên AutoGC
+trong menu lần nữa). Có thể tạo shortcut tới `AutoGC.exe` bằng **Send to →
+Desktop (create shortcut)**. Không di chuyển thư mục sau khi ghim.
+
+Chế độ chạm thật vẫn tắt mặc định và yêu cầu xác nhận. Bản build chưa ký số
+nên Windows có thể hiển thị cảnh báo SmartScreen; chỉ sử dụng bản build từ
+nguồn bạn tin cậy. Nhật ký nâng cấp/khóa phiên được ghi trong thư mục hỗ trợ
+của bản đóng gói; giữ nguyên thư mục khi chạy auto.
