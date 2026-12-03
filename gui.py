@@ -66,7 +66,7 @@ class AutoGCGui:
         style.configure("TEntry", padding=6)
 
     def _build(self):
-        shell = ttk.Frame(self)
+        shell = ttk.Frame(self.root)
         shell.pack(fill="both", expand=True, padx=24, pady=18)
         top = ttk.Frame(shell)
         top.pack(fill="x", pady=(0, 16))
