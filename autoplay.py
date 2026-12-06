@@ -117,6 +117,13 @@ SKILLS = ARCHER_SKILLS + HERO_SKILLS
 # in every auto mode (wave, replay, skip/skip10/skip20/skip30).
 BOSS_ONLY_HERO_SLOT = 12
 BOSS_ONLY_SKILL_INDEX = len(ARCHER_SKILLS) + (BOSS_ONLY_HERO_SLOT - 4)
+# Hero slot 4 (top-left inside the castle, "skill 1") can cast once the battle
+# screen has been stable for 0.25s — 0.20s earlier than the 0.45s entry delay
+# still required for Smith, Archers, and every other Hero slot.
+BATTLE_ENTRY_DELAY = 0.45
+EARLY_CAST_HERO_SLOT = 4
+EARLY_CAST_SKILL_INDEX = len(ARCHER_SKILLS) + (EARLY_CAST_HERO_SLOT - 4)
+EARLY_CAST_BATTLE_DELAY = BATTLE_ENTRY_DELAY - 0.20
 GAME_SCREENS = {"home", "gold", "replay_menu", "battle", "skip"}
 RETURN_SCREENS = GAME_SCREENS | {"victory", "defeat", "tower", "castles", "captcha"}
 AD_CLOSE_SCREENS = {
@@ -779,7 +786,7 @@ class Player:
         self.last_skill = float("-inf")
         self.last_mimic = float("-inf")
         self.mimic_taps = 0
-        self.battle_delay = 0.45
+        self.battle_delay = BATTLE_ENTRY_DELAY
         self.home_delay = 0.85
         self.menu_delay = 0.20
         self.victory_wait = 1.60
@@ -790,7 +797,7 @@ class Player:
         self.break_logged = False
 
     def _roll_reaction_delays(self, prev_screen, new_screen):
-        self.battle_delay = 0.45
+        self.battle_delay = BATTLE_ENTRY_DELAY
         if not self.humanize:
             self.home_delay = 0.85
             self.menu_delay = 0.20
@@ -991,7 +998,14 @@ class Player:
                     self.observe_skill_bars(screen.ready, smith_ready=screen.smith_ready)
                     self.last_skill = time
                     return action
-            if age < 0.45:
+            if age < self.battle_delay:
+                if age >= EARLY_CAST_BATTLE_DELAY:
+                    return self.cast(
+                        time,
+                        screen.ready,
+                        smith_ready=screen.smith_ready,
+                        early_only=True,
+                    )
                 self.observe_skill_bars(screen.ready, smith_ready=screen.smith_ready)
                 return None
             return self.cast(
@@ -1080,11 +1094,11 @@ class Player:
             if self.skills_used[index] >= 2:
                 del self.skills_used[index]
 
-    def cast(self, time, ready, *, smith_ready=False, hp_low=False, boss=False):
+    def cast(self, time, ready, *, smith_ready=False, hp_low=False, boss=False, early_only=False):
         self.observe_skill_bars(ready, smith_ready=smith_ready)
         if time - self.last_skill < self.skill_cooldown:
             return None
-        if smith_ready and hp_low and "smith" not in self.skills_used:
+        if not early_only and smith_ready and hp_low and "smith" not in self.skills_used:
             self.skills_used["smith"] = 0
             self.last_skill = time
             label, x, _, y = SMITH_SKILL
@@ -1093,7 +1107,11 @@ class Player:
         # examined from slot 1 through slot 9 on every decision. Hero slot 12
         # ("skill 9") is saved for the Boss: without a visible Boss health bar
         # it is skipped without latching, so it fires as soon as the Boss shows.
+        # During the early battle-entry window (0.25s..0.45s), only Hero slot 4
+        # ("skill 1") is eligible; all other skills keep waiting for 0.45s.
         for index, (label, x, _, y) in enumerate(SKILLS):
+            if early_only and index != EARLY_CAST_SKILL_INDEX:
+                continue
             if index == BOSS_ONLY_SKILL_INDEX and not boss:
                 continue
             if index in ready and index not in self.skills_used:
