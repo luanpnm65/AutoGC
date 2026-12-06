@@ -118,6 +118,14 @@ SKILLS = ARCHER_SKILLS + HERO_SKILLS
 # in every auto mode (wave, replay, skip/skip10/skip20/skip30).
 BOSS_ONLY_HERO_SLOT = 12
 BOSS_ONLY_SKILL_INDEX = len(ARCHER_SKILLS) + (BOSS_ONLY_HERO_SLOT - 4)
+# Hero slot 4 (top-left inside the castle, "skill 1") can cast once the battle
+# screen has been stable for 0.25s — 0.20s earlier than the 0.45s entry delay
+# still required for Smith, Archers, and every other Hero slot.
+BATTLE_ENTRY_DELAY = 0.45
+EARLY_CAST_HERO_SLOT = 4
+EARLY_CAST_SKILL_INDEX = len(ARCHER_SKILLS) + (EARLY_CAST_HERO_SLOT - 4)
+EARLY_CAST_BATTLE_DELAY = BATTLE_ENTRY_DELAY - 0.20
+
 # Custom cast mode (--cast-mode custom): the user picks which of the 11
 # entries in SKILLS may cast and how many times each may cast per battle.
 # Canonical tokens follow the battle log names (archer1/archer2/skill1..9);
@@ -883,7 +891,7 @@ class Player:
         self.last_skill = float("-inf")
         self.last_mimic = float("-inf")
         self.mimic_taps = 0
-        self.battle_delay = 0.45
+        self.battle_delay = BATTLE_ENTRY_DELAY
         self.home_delay = 0.85
         self.menu_delay = 0.20
         self.victory_wait = 1.60
@@ -894,7 +902,7 @@ class Player:
         self.break_logged = False
 
     def _roll_reaction_delays(self, prev_screen, new_screen):
-        self.battle_delay = 0.45
+        self.battle_delay = BATTLE_ENTRY_DELAY
         if not self.humanize:
             self.home_delay = 0.85
             self.menu_delay = 0.20
@@ -1104,7 +1112,14 @@ class Player:
                     self.observe_skill_bars(screen.ready, smith_ready=screen.smith_ready)
                     self.last_skill = time
                     return action
-            if age < 0.45:
+            if age < self.battle_delay:
+                if age >= EARLY_CAST_BATTLE_DELAY:
+                    return self.cast(
+                        time,
+                        screen.ready,
+                        smith_ready=screen.smith_ready,
+                        early_only=True,
+                    )
                 self.observe_skill_bars(screen.ready, smith_ready=screen.smith_ready)
                 return None
             return self.cast(
@@ -1215,24 +1230,26 @@ class Player:
         else:
             self.cast_counts[index] = count - 1
 
-    def cast(self, time, ready, *, smith_ready=False, hp_low=False, boss=False):
+    def cast(self, time, ready, *, smith_ready=False, hp_low=False, boss=False, early_only=False):
         self.observe_skill_bars(ready, smith_ready=smith_ready)
         if time - self.last_skill < self.skill_cooldown:
             return None
-        if smith_ready and hp_low and "smith" not in self.skills_used:
+        if not early_only and smith_ready and hp_low and "smith" not in self.skills_used:
             self.skills_used["smith"] = 0
             self.last_skill = time
             label, x, _, y = SMITH_SKILL
             return Action(f"cast {label}", (x, y))
-        # Smith and Archers remain higher-priority; Hero skills are always
-        # examined from slot 1 through slot 9 on every decision. Hero slot 12
-        # ("skill 9") is saved for the Boss: without a visible Boss health bar
-        # it is skipped without latching, so it fires as soon as the Boss shows.
-        # In custom mode the plan decides instead: only selected slots cast,
-        # each at most its per-battle limit (an explicit selection of slot 12
-        # therefore also casts on regular waves), and exhausted slots are
-        # skipped without latching so the remaining slots can still fire.
+        # Outside the early window, Smith and Archers remain higher-priority;
+        # Hero skills are scanned from slot 1 through 9 on every decision.
+        # In auto cast mode, Hero slot 12 ("skill 9") waits for a visible Boss
+        # without latching, so it fires as soon as the Boss shows.
+        # During the early battle-entry window (0.25s..0.45s), only Hero slot 4
+        # ("skill 1") is eligible. In custom mode it must also be selected and
+        # below its per-battle limit; all other skills still wait for 0.45s.
+        # An explicitly selected slot 12 can cast without a Boss in custom mode.
         for index, (label, x, _, y) in enumerate(SKILLS):
+            if early_only and index != EARLY_CAST_SKILL_INDEX:
+                continue
             if self.cast_mode == "custom":
                 if not self._cast_slot_allowed(index):
                     continue

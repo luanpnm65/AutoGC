@@ -96,6 +96,30 @@ class CustomCastPlayerTests(unittest.TestCase):
         self.assertIsNone(auto.cast(0, (10,), boss=False))
         self.assertEqual(auto.cast(0.2, (10,), boss=True).name, "cast skill 9")
 
+    def test_selected_slot4_casts_early_and_uses_its_battle_limit(self):
+        player = self.make_player("archer1=1,skill1=1")
+        battle = Screen("battle", ready=(0, 2), smith_ready=True, hp_low=True)
+        self.assertIsNone(player.feed(0, battle))
+        self.assertIsNone(player.feed(0.24, battle))
+        self.assertEqual(player.feed(0.25, battle).name, "cast skill 1")
+        self.assertEqual(player.cast_counts, {2: 1})
+        self.assertEqual(player.feed(0.45, battle).name, "cast Smith (HP < 50%)")
+        self.assertEqual(player.feed(0.66, battle).name, "cast archer skill 1")
+        # Releasing the latch does not replenish this battle's cast limit.
+        self.assertIsNone(player.feed(0.9, Screen("battle", ready=())))
+        self.assertIsNone(player.feed(1.1, Screen("battle", ready=())))
+        self.assertIsNone(player.feed(1.3, Screen("battle", ready=(2,))))
+
+    def test_unselected_slot4_never_casts_even_during_early_window(self):
+        player = self.make_player("archer1=1,skill2=1")
+        battle = Screen("battle", ready=(0, 2, 3))
+        self.assertIsNone(player.feed(0, battle))
+        self.assertIsNone(player.feed(0.25, battle))
+        self.assertNotIn(2, player.skills_used)
+        self.assertEqual(player.feed(0.45, battle).name, "cast archer skill 1")
+        self.assertEqual(player.feed(0.66, battle).name, "cast skill 2")
+        self.assertEqual(player.cast_counts, {0: 1, 3: 1})
+
     def test_smith_emergency_cast_is_unchanged_by_custom_mode(self):
         player = self.make_player("skill1=1")
         action = player.cast(0, (), smith_ready=True, hp_low=True)
