@@ -44,15 +44,20 @@ class BattleAlignmentTests(unittest.TestCase):
 
     def test_hero_cast_still_waits_for_stable_battle(self):
         rgb = self.rgb.copy()
-        _, x, bar_y, _ = HERO_SKILLS[0]
-        rgb[bar_y - 2:bar_y + 3, x - 24:x + 25] = (10, 200, 220)
+        for hero in (0, 1):
+            _, x, bar_y, _ = HERO_SKILLS[hero]
+            rgb[bar_y - 2:bar_y + 3, x - 24:x + 25] = (10, 200, 220)
         screen = self.vision._classify_game_screen(rgb)
         self.assertEqual(screen.name, "battle")
         self.assertIn(2, screen.ready)
+        self.assertIn(3, screen.ready)
         player = Player("wave", lambda *args: None, watch_ads=False)
         self.assertIsNone(player.feed(0, screen))
+        self.assertIsNone(player.feed(0.24, screen))
+        # Hero slot 4 ("skill 1") casts 0.20s early; slot 5 ("skill 2") waits for 0.45s.
+        self.assertEqual(player.feed(0.25, screen).name, "cast skill 1")
         self.assertIsNone(player.feed(0.44, screen))
-        self.assertEqual(player.feed(0.45, screen).name, "cast skill 1")
+        self.assertEqual(player.feed(0.45, screen).name, "cast skill 2")
         self.assertIsNone(player.feed(0.8, screen))  # latch prevents duplicate tap
 
 
@@ -107,8 +112,8 @@ class NativeAdbBattleTests(unittest.TestCase):
         self.assertIn(2, screen.ready)
         player = Player("wave", lambda *args: None, watch_ads=False)
         self.assertIsNone(player.feed(0, screen))
-        self.assertIsNone(player.feed(0.44, screen))
-        self.assertEqual(player.feed(0.45, screen).name, "cast skill 1")
+        self.assertIsNone(player.feed(0.24, screen))
+        self.assertEqual(player.feed(0.25, screen).name, "cast skill 1")
 
 
 if __name__ == "__main__":

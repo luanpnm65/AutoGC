@@ -11,9 +11,13 @@ from PIL import Image
 import autoplay
 from autoplay import (
     ARCHER_SKILLS,
+    BATTLE_ENTRY_DELAY,
     BOSS_GLYPH,
     BOSS_ONLY_HERO_SLOT,
     BOSS_ONLY_SKILL_INDEX,
+    EARLY_CAST_BATTLE_DELAY,
+    EARLY_CAST_HERO_SLOT,
+    EARLY_CAST_SKILL_INDEX,
     HERO_SKILLS,
     SKILLS,
     Player,
@@ -162,17 +166,107 @@ class HeroDecisionTests(unittest.TestCase):
                 player = self.make_player(humanize)
                 battle = Screen("battle", ready=(2, 3))
                 self.assertIsNone(player.feed(0, battle))
+                self.assertIsNone(player.feed(0.24, battle))
+                self.assertEqual(player.feed(0.25, battle).name, "cast skill 1")
                 self.assertIsNone(player.feed(0.44, battle))
-                self.assertEqual(player.feed(0.45, battle).name, "cast skill 1")
-                self.assertIsNone(player.feed(0.64, battle))
-                self.assertEqual(player.feed(0.66, battle).name, "cast skill 2")
+                self.assertEqual(player.feed(0.45, battle).name, "cast skill 2")
                 player.feed(1, Screen("victory"))
                 self.assertEqual(player.skills_used, {})
                 player.feed(2, Screen("home"))
                 player.feed(4, Screen("home"))  # starts a new battle
                 self.assertEqual(player.skills_used, {})
                 player.feed(5, battle)
-                self.assertEqual(player.feed(5.5, battle).name, "cast skill 1")
+                self.assertIsNone(player.feed(5.24, battle))
+                self.assertEqual(player.feed(5.25, battle).name, "cast skill 1")
+
+
+class EarlyHeroSlot4Tests(unittest.TestCase):
+    """Hero slot 4 ("skill 1") casts at 0.25s — 0.20s earlier than other skills."""
+
+    def make_player(self, mode="wave", humanize=False):
+        return Player(mode, lambda *args: None, watch_ads=False, humanize=humanize)
+
+    def test_slot4_mapping_and_delays(self):
+        self.assertEqual(EARLY_CAST_HERO_SLOT, 4)
+        self.assertEqual(EARLY_CAST_SKILL_INDEX, len(ARCHER_SKILLS))
+        self.assertEqual(SKILLS[EARLY_CAST_SKILL_INDEX], ("skill 1", 293, 146, 184))
+        self.assertEqual(HERO_SKILLS[0], ("skill 1", 293, 146, 184))
+        self.assertEqual(HERO_SLOTS[EARLY_CAST_HERO_SLOT - 1], (293, 184))
+        self.assertAlmostEqual(BATTLE_ENTRY_DELAY, 0.45)
+        self.assertAlmostEqual(EARLY_CAST_BATTLE_DELAY, 0.25)
+        self.assertAlmostEqual(BATTLE_ENTRY_DELAY - EARLY_CAST_BATTLE_DELAY, 0.20)
+
+    def test_every_auto_mode_casts_slot4_at_025s(self):
+        for mode in ("wave", "replay", "skip", "skip10", "skip20", "skip30"):
+            for humanize in (False, True):
+                with self.subTest(mode=mode, humanize=humanize):
+                    player = self.make_player(mode, humanize)
+                    battle = Screen("battle", ready=(EARLY_CAST_SKILL_INDEX,))
+                    self.assertIsNone(player.feed(0, battle))
+                    self.assertIsNone(player.feed(0.249, battle))
+                    action = player.feed(0.25, battle)
+                    self.assertEqual(action.name, "cast skill 1")
+                    self.assertEqual(action.point, (293, 184))
+                    self.assertIsNone(player.feed(0.6, battle))  # latched
+
+    def test_other_skills_still_wait_until_045s(self):
+        cases = (
+            ("cast Smith (HP < 50%)", (), True, True, False),
+            ("cast archer skill 1", (0,), False, False, False),
+            ("cast archer skill 2", (1,), False, False, False),
+            ("cast skill 2", (3,), False, False, False),
+            ("cast skill 9", (BOSS_ONLY_SKILL_INDEX,), False, False, True),
+        )
+        for expected, ready, smith_ready, hp_low, boss in cases:
+            with self.subTest(expected=expected):
+                player = self.make_player()
+                battle = Screen("battle", ready=ready, smith_ready=smith_ready,
+                                hp_low=hp_low, boss=boss)
+                self.assertIsNone(player.feed(0, battle))
+                self.assertIsNone(player.feed(0.25, battle))
+                self.assertIsNone(player.feed(0.44, battle))
+                self.assertEqual(player.feed(0.45, battle).name, expected)
+
+    def test_slot4_not_ready_early_keeps_normal_priority_after_045s(self):
+        player = self.make_player()
+        battle = Screen("battle", ready=(0, 3), smith_ready=True, hp_low=True)
+        self.assertIsNone(player.feed(0, battle))
+        self.assertIsNone(player.feed(0.30, battle))
+        self.assertEqual(player.feed(0.45, battle).name, "cast Smith (HP < 50%)")
+        self.assertEqual(player.feed(0.66, battle).name, "cast archer skill 1")
+        self.assertEqual(player.feed(0.87, battle).name, "cast skill 2")
+        # Slot 4 only becomes ready after entry: normal order still puts Archer first.
+        late = self.make_player()
+        self.assertIsNone(late.feed(0, Screen("battle")))
+        self.assertIsNone(late.feed(0.30, Screen("battle")))
+        both = Screen("battle", ready=(0, EARLY_CAST_SKILL_INDEX))
+        self.assertEqual(late.feed(0.45, both).name, "cast archer skill 1")
+        self.assertEqual(late.feed(0.65, both).name, "cast skill 1")
+
+    def test_early_window_observes_all_bars_for_latch_release(self):
+        player = self.make_player()
+        # Latch Hero slot 5 ("skill 2", index 3) in a prior battle.
+        self.assertIsNone(player.feed(0, Screen("battle", ready=(3,))))
+        self.assertEqual(player.feed(0.45, Screen("battle", ready=(3,))).name, "cast skill 2")
+        player.feed(0.5, Screen("skip"))
+        # New battle: first non-full frame on entry, second during the early cast at 0.30s.
+        self.assertIsNone(player.feed(1.0, Screen("battle")))
+        self.assertEqual(player.skills_used[3], 1)
+        early = Screen("battle", ready=(EARLY_CAST_SKILL_INDEX,))
+        self.assertEqual(player.feed(1.30, early).name, "cast skill 1")
+        self.assertNotIn(3, player.skills_used)  # unlocked by the real full ready tuple
+        both = Screen("battle", ready=(EARLY_CAST_SKILL_INDEX, 3))
+        self.assertEqual(player.feed(1.51, both).name, "cast skill 2")
+
+    def test_mimic_priority_and_shared_cooldown_still_apply_in_early_window(self):
+        player = self.make_player()
+        battle = Screen("battle", ready=(EARLY_CAST_SKILL_INDEX,), mimic=(500, 300))
+        self.assertIsNone(player.feed(0, battle))
+        self.assertEqual(player.feed(0.20, battle).name, "collect Mimic chest")
+        clear = Screen("battle", ready=(EARLY_CAST_SKILL_INDEX,))
+        self.assertIsNone(player.feed(0.25, clear))
+        self.assertIsNone(player.feed(0.39, clear))
+        self.assertEqual(player.feed(0.40, clear).name, "cast skill 1")
 
 
 class BossOnlyHeroSlotTests(unittest.TestCase):
@@ -285,6 +379,22 @@ class HeroPlayTests(unittest.TestCase):
             human.assert_not_called()
             adb.assert_called_once_with(Path("adb"), "device", "shell", "input", "tap", "440", "276")
             self.assertEqual(vision.return_value.classify.call_count, 2)
+
+    def test_real_hero_tap_sent_during_early_slot4_window(self):
+        frame = Image.new("RGB", (1280, 720))
+        battle = Screen("battle", ready=(EARLY_CAST_SKILL_INDEX,))
+        with patch.object(autoplay, "ensure_adb_connected", return_value="device"), \
+                patch.object(autoplay, "adb_frames", return_value=iter([(0, frame), (.3, frame)])), \
+                patch.object(autoplay, "foreground_window", return_value=("com.raongames.growcastle", "game")) as fg, \
+                patch.object(autoplay, "Vision") as vision, \
+                patch.object(autoplay, "human_tap") as human, \
+                patch.object(autoplay, "adb_run") as adb, \
+                patch("builtins.print"):
+            vision.return_value.classify.return_value = battle
+            autoplay.play(self.args(tap=True), self.target(), lambda *args: None, None)
+            self.assertEqual(fg.call_count, 3)
+            human.assert_not_called()
+            adb.assert_called_once_with(Path("adb"), "device", "shell", "input", "tap", "293", "184")
 
     def test_live_casts_enforce_wall_clock_spacing_after_archer(self):
         frame = Image.new("RGB", (1280, 720))
