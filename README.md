@@ -27,7 +27,7 @@ Mở PowerShell tại thư mục dự án và chạy:
 .\.venv\Scripts\python.exe gui.py
 ```
 
-Giao diện cho phép làm mới/chọn instance, **mở BlueStacks 5 trực tiếp** (gọi `HD-Player.exe --instance <mã>`), chọn chế độ Wave/Replay/Skip, chạy hoặc dừng AutoGC và xem nhật ký trực tiếp. Nếu BlueStacks không tự được tìm thấy, dùng nút **Chọn** để chỉ định `HD-Player.exe`; danh sách instance có thể nhập tay bằng mã như `Pie64` hoặc `Pie64_1`.
+Giao diện cho phép làm mới/chọn instance, **mở BlueStacks 5 trực tiếp** (gọi `HD-Player.exe --instance <mã>`), chọn chế độ Wave/Replay/Skip, chạy hoặc dừng AutoGC và xem nhật ký trực tiếp. Trong thẻ **CAST SKILL TÙY CHỈNH**, chọn **Tùy chỉnh theo ô**, tích những ô muốn cast và nhập số lượt tối đa cho từng ô (`∞` nếu không giới hạn); bỏ tích ô nào thì ô đó không cast. Chọn **Tự động (như cũ)** để giữ nguyên cách cast mặc định. Danh sách nằm ở cột bên trái có thể cuộn xuống để xem đủ các ô. Nếu BlueStacks không tự được tìm thấy, dùng nút **Chọn** để chỉ định `HD-Player.exe`; danh sách instance có thể nhập tay bằng mã như `Pie64` hoặc `Pie64_1`.
 
 Mặc định giao diện chạy ở chế độ **xem trước**, không gửi thao tác chạm. Chỉ bật **Gửi thao tác chạm thật** khi đã mở Grow Castle và muốn AutoGC điều khiển game; giao diện sẽ hỏi xác nhận trước khi bắt đầu.
 
@@ -191,11 +191,30 @@ Nếu một lượt tráo quá chồng lấp chưa đủ độ tin cậy hoặc 
 
 - **Tự cast Smith khi máu lâu đài `< 50%`**: Tool theo dõi thanh hồi chiêu của ô Hero **hàng trên cùng ở giữa** `(373, 92)` và mức máu tại mốc `50%` của thanh **Castle HP**. Khi máu `>= 50%` tool giữ nguyên không bấm phí; ngay khi máu tụt `< 50%` sẽ ưu tiên bấm Smith trước tiên.
 - **Cast Hero**: ưu tiên **Smith (`HP < 50%`) → Archer 1 → Archer 2**, rồi mỗi lượt duyệt lại Hero **1..9** (trái sang phải, trên xuống dưới), chọn một Hero sẵn sàng chưa bị khóa. Nhận diện thanh hồi từ chính khung hình hiện tại; chỉ mở khóa sau 2 khung hình trận liên tiếp thấy thanh chưa đầy, hoặc khi thắng/bắt đầu trận mới. Trận cần ổn định tối thiểu **`0.45s`**, khoảng cách giữa các skill ít nhất **`0.20s`**, chu kỳ chụp ADB mục tiêu **`0.18s`**. Nhịp thực tế có thể chậm hơn do thời gian chụp, xử lý ảnh và ADB. Bỏ qua khung hình có tỉ lệ lệch 16:9 quá 3% và tạm dừng cast khi quảng cáo, CAPTCHA hoặc menu đang mở.
-- **Ô Hero 12 chỉ cast khi có Boss**: ở **mọi chế độ auto** (`wave`, `replay`, `skip` / `skip10` / `skip20` / `skip30`), ô Hero số **12** (góc dưới bên phải, `(453, 370)` trong trận — log `cast skill 9`) được giữ chiêu, không bấm khi trận thường. Chỉ khi thanh máu **BOSS** xuất hiện trên khung hình, tool mới cast ô này nếu thanh hồi đã đầy; Boss chết (thanh máu biến mất) thì lại giữ chiêu như cũ. Các ô Hero còn lại, Smith và Archer không đổi.
+- **Ô Hero 12 chỉ cast khi có Boss trong chế độ cast tự động**: với `--cast-mode auto` (mặc định), bất kể chế độ chơi `wave`, `replay`, `skip` / `skip10` / `skip20` / `skip30`, ô Hero số **12** (góc dưới bên phải, `(453, 370)` trong trận — log `cast skill 9`) được giữ chiêu, không bấm khi trận thường. Chỉ khi thanh máu **BOSS** xuất hiện trên khung hình, tool mới cast ô này nếu thanh hồi đã đầy; Boss chết (thanh máu biến mất) thì lại giữ chiêu như cũ. Trong **cast tùy chỉnh**, nếu chọn rõ ô 12 thì ô này cast được cả khi không có Boss.
 - **Mặc định bật `--humanize` khi chạy `--tap`** (có thể tắt bằng `--no-humanize`):
   - Riêng Hero dùng `adb shell input tap` đúng tâm ô sau khi kiểm tra lại game đang ở foreground, kể cả khi bật `--humanize`. Trong chế độ xem trước, log có dạng `PREVIEW cast skill 1 (293, 184)`.
   - Smith, Archer và Wave Skip giữ chạm nhanh **`35–60ms`** kèm lệch tọa độ; các nút ngoài trận, nâng cấp, quảng cáo và CAPTCHA giữ chạm tự nhiên (`46–162ms`), độ trượt vi mô (`0–2px`), biến thiên nhịp phản xạ ngoài trận và tự nghỉ ngắn vài giây ở màn chính sau mỗi `18–32` trận.
   - Đặt tên file quay tạm trung lập trong Android (`/data/local/tmp/scr_*.mp4`) và tự xóa sạch sau mỗi lượt CAPTCHA.
+
+### Chế độ cast skill tùy chỉnh
+
+Dùng `--cast-mode custom --cast-plan 'archer1=3,skill1=2,hero12=inf'` để **chỉ cast các ô được liệt kê**, tối đa 3 lượt Archer 1, 2 lượt Skill 1 và không giới hạn Skill 9 (ô Hero 12) **trong mỗi trận**. Ô không liệt kê sẽ không cast; khi sang trận mới, số lượt được đặt lại. Mỗi ô đã chọn chỉ được cast khi sẵn sàng; các giới hạn không làm thay đổi thời gian chờ `0.45s`, khoảng cách cast `0.20s`, ưu tiên Smith → Archer → Hero hoặc cơ chế khóa ô sau khi bấm. CAPTCHA/hộp thoại làm tạm dừng cast nhưng **không đặt lại** lượt của trận đang đánh. Smith vẫn tự cast khi máu lâu đài `< 50%` và **không nằm trong danh sách tùy chỉnh**.
+
+| Tên ô trong `--cast-plan` | Vị trí trong trận | Tên tương đương |
+| --- | --- | --- |
+| `archer1`, `archer2` | 2 kỹ năng Archer | `a1`, `a2` |
+| `skill1` → `skill9` | 9 kỹ năng Hero từ trái qua phải, trên xuống dưới (tương ứng ô Hero **4** → **12** ở màn chính) | `hero4` → `hero12` |
+
+Viết các mục cách nhau bởi dấu phẩy `,`; sau tên ô là `=số_lượt` (số nguyên dương), hoặc `=inf` / bỏ phần `=...` để không giới hạn. `=0` vô hiệu hóa ô đó; phải có ít nhất một ô được bật. Ví dụ: `--cast-plan 'skill2=1,hero12=2'`. Không dùng đồng thời tên chính và tên tương đương của cùng một ô. `--hero-slot 1..12` vẫn **chỉ dùng chọn ô nâng cấp**, không phải chọn ô cast. Muốn quay lại cách cast cũ, bỏ cả hai cờ `--cast-mode custom` và `--cast-plan` (hoặc chọn **Tự động** trong GUI).
+
+```powershell
+# Xem trước cast tùy chỉnh khi chơi Wave
+.\.venv\Scripts\python.exe autoplay.py --mode wave --cast-mode custom --cast-plan 'archer1=3,skill1=2,hero12=inf' --seconds 60
+
+# Cast tùy chỉnh trong Replay và gửi chạm thật
+.\.venv\Scripts\python.exe autoplay.py --mode replay --cast-mode custom --cast-plan 'skill2=1,hero12=2' --tap
+```
 
 ### Bộ dò CAPTCHA độc lập
 
@@ -229,6 +248,8 @@ Nếu vẫn muốn chạy trên LDPlayer 9, thêm `--emulator ldplayer` hoặc t
 | | `--skip [{10,20,30}]` | Tắt (`30` nếu bật không số) | Chọn mốc **10**, **20** hoặc **30 WAVES** ở hộp Wave Skip khi kim cương trắng `>=` mốc đã chọn. |
 | | `--seconds N` | `0` (vô hạn) | Giới hạn thời gian chạy `N` giây rồi tự dừng. |
 | | `--video FILE` | — | Chạy thử/xem trước quyết định trên file video `.mp4`. |
+| **Cast skill** | `--cast-mode {auto,custom}` | `auto` | `auto` giữ cách cast cũ; `custom` chỉ cast các ô chọn trong `--cast-plan`. Dùng được với mọi chế độ chơi. |
+| | `--cast-plan SPEC` | — | Danh sách ô và giới hạn cast mỗi trận, ví dụ `archer1=3,skill1=2,hero12=inf`. Chỉ dùng với `--cast-mode custom`. |
 | **Tự động & chống bot** | `--ads` / `--no-ads` | `--ads` | Bật / tắt tự mở và đóng quảng cáo thưởng vàng **GET**. |
 | | `--auto-captcha` / `--no-auto-captcha` | `--auto-captcha` | Bật / tắt tự giải CAPTCHA cốc kim cương khi chạy `--tap`. |
 | | `--humanize` / `--no-humanize` | `--humanize` | Bật / tắt lệch tọa độ chạm tự nhiên, biến thiên thời gian ngoài trận & nghỉ ngắn chống phát hiện bot. |
