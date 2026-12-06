@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from io import BytesIO
 from hashlib import sha256
@@ -124,6 +125,96 @@ BATTLE_ENTRY_DELAY = 0.45
 EARLY_CAST_HERO_SLOT = 4
 EARLY_CAST_SKILL_INDEX = len(ARCHER_SKILLS) + (EARLY_CAST_HERO_SLOT - 4)
 EARLY_CAST_BATTLE_DELAY = BATTLE_ENTRY_DELAY - 0.20
+
+# Custom cast mode (--cast-mode custom): the user picks which of the 11
+# entries in SKILLS may cast and how many times each may cast per battle.
+# Canonical tokens follow the battle log names (archer1/archer2/skill1..9);
+# hero4..hero12 are accepted aliases matching the home-grid Hero slot
+# numbers (skill1 is Hero slot 4, skill9 is Hero slot 12). Smith is not part
+# of the plan: it keeps its emergency behaviour (cast only when HP < 50%).
+CAST_SLOT_TOKENS = ("archer1", "archer2") + tuple(f"skill{idx}" for idx in range(1, 10))
+CAST_SLOT_ALIASES = {
+    **{token: idx for idx, token in enumerate(CAST_SLOT_TOKENS)},
+    **{f"a{idx}": idx - 1 for idx in (1, 2)},
+    **{f"hero{slot}": len(ARCHER_SKILLS) + slot - 4 for slot in range(4, 13)},
+}
+CAST_PLAN_UNLIMITED_VALUES = {"inf", "infinity", "unlimited", "*", "∞"}
+
+
+def parse_cast_plan(spec):
+    """Parse ``archer1=3,skill1=2,hero12=inf`` into {SKILLS index: limit}.
+
+    A limit is a positive int (max casts per battle) or None for unlimited.
+    A bare token (``archer1``) means unlimited, and a limit of 0 disables
+    the slot. Unknown, duplicate (including via an alias), negative, or
+    non-numeric entries raise ValueError.
+    """
+    if spec is None:
+        return {}
+    if isinstance(spec, Mapping):
+        return _normalize_cast_plan(spec)
+    if not isinstance(spec, str):
+        raise ValueError(f"cast plan must be a string or mapping, not {type(spec).__name__}")
+    plan = {}
+    seen = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        token, separator, value = part.partition("=")
+        token = token.strip().lower()
+        index = CAST_SLOT_ALIASES.get(token)
+        if index is None:
+            valid = ", ".join(CAST_SLOT_TOKENS)
+            raise ValueError(f"unknown cast slot {token!r} (choose one of: {valid}; "
+                             "hero4..hero12 also work)")
+        if index in seen:
+            raise ValueError(f"duplicate cast slot {token!r} in cast plan")
+        seen.add(index)
+        value = value.strip().lower() if separator else "inf"
+        if value in CAST_PLAN_UNLIMITED_VALUES:
+            plan[index] = None
+            continue
+        try:
+            limit = int(value)
+        except ValueError:
+            raise ValueError(f"cast limit for {token!r} must be a positive integer or 'inf', "
+                             f"not {value!r}") from None
+        if limit < 0:
+            raise ValueError(f"cast limit for {token!r} must be >= 0, not {limit}")
+        if limit > 0:
+            plan[index] = limit
+        # A limit of 0 disables the slot, exactly like omitting it.
+    return {index: plan[index] for index in sorted(plan)}
+
+
+def _normalize_cast_plan(plan):
+    """Validate a mapping plan {SKILLS index: positive int | None}."""
+    normalized = {}
+    for index, limit in plan.items():
+        if type(index) is not int or not 0 <= index < len(SKILLS):
+            raise ValueError(f"cast plan index must be an integer in 0..{len(SKILLS) - 1}, "
+                             f"not {index!r}")
+        if limit is None:
+            normalized[index] = None
+        elif type(limit) is int and limit > 0:
+            normalized[index] = limit
+        elif type(limit) is int and limit == 0:
+            continue  # 0 disables the slot, exactly like omitting it.
+        else:
+            raise ValueError(f"cast limit for slot {CAST_SLOT_TOKENS[index]!r} must be a "
+                             f"positive integer or None (unlimited), not {limit!r}")
+    return {index: normalized[index] for index in sorted(normalized)}
+
+
+def format_cast_plan(plan):
+    """Render a normalized plan back to canonical ``token=limit`` text."""
+    return ",".join(
+        f"{CAST_SLOT_TOKENS[index]}={'inf' if plan[index] is None else plan[index]}"
+        for index in sorted(plan)
+    )
+
+
 GAME_SCREENS = {"home", "gold", "replay_menu", "battle", "skip"}
 RETURN_SCREENS = GAME_SCREENS | {"victory", "defeat", "tower", "castles", "captcha"}
 AD_CLOSE_SCREENS = {
@@ -744,6 +835,8 @@ class Player:
         skip_waves=False,
         humanize=False,
         rng=None,
+        cast_mode="auto",
+        cast_plan=None,
     ):
         if mode in {"skip", "skip10", "skip20", "skip30"}:
             mode_tier = SKIP_GEM_THRESHOLD if mode == "skip" else int(mode[4:])
@@ -758,6 +851,18 @@ class Player:
             skip_tier = skip_waves
         else:
             raise ValueError(f"Unsupported Wave Skip tier: {skip_waves!r} (choose 10, 20, or 30)")
+        if cast_mode not in ("auto", "custom"):
+            raise ValueError(f"Unsupported cast mode: {cast_mode!r} (choose 'auto' or 'custom')")
+        if cast_mode == "auto" and cast_plan is not None:
+            raise ValueError("a cast plan requires cast_mode='custom'")
+        self.cast_mode = cast_mode
+        # None in auto mode (original priority and Boss-only behaviour);
+        # in custom mode a mapping {SKILLS index: limit | None}.
+        self.cast_plan = parse_cast_plan(cast_plan) if cast_mode == "custom" else None
+        if cast_mode == "custom" and not self.cast_plan:
+            raise ValueError("custom cast mode requires at least one enabled cast slot")
+        self.cast_counts = {}
+        self._cast_battle_active = False
         self.mode = mode
         self.skip_waves = skip_tier
         self.humanize = humanize
@@ -912,6 +1017,15 @@ class Player:
             self.acted = False
             self.wait_notified = False
             self._roll_reaction_delays(prev_screen, name)
+            # Per-battle cast limits restart when a new battle starts and
+            # end with it. Interruptions (captcha, skip dialog, unknown or
+            # invalid frames) keep the same battle, so they do not reset.
+            if name == "battle" and not self._cast_battle_active:
+                self._cast_battle_active = True
+                self.cast_counts.clear()
+            elif name in {"victory", "defeat", "home", "gold"}:
+                self._cast_battle_active = False
+                self.cast_counts.clear()
         age = time - self.since
         if self.ad is None and (name in {"ad_playing", "ad_resume"} or name in AD_CLOSE_SCREENS):
             self.start_ad(time)
@@ -1094,6 +1208,28 @@ class Player:
             if self.skills_used[index] >= 2:
                 del self.skills_used[index]
 
+    def _cast_slot_allowed(self, index):
+        """Whether the custom plan still allows one more cast of this slot."""
+        if self.cast_mode != "custom":
+            return True
+        if index not in self.cast_plan:
+            return False
+        limit = self.cast_plan[index]
+        return limit is None or self.cast_counts.get(index, 0) < limit
+
+    def _record_cast(self, index):
+        if self.cast_mode == "custom":
+            self.cast_counts[index] = self.cast_counts.get(index, 0) + 1
+
+    def cancel_cast(self, index):
+        """Roll back a cast decision that was never actually sent."""
+        self.skills_used.pop(index, None)
+        count = self.cast_counts.get(index, 0)
+        if count <= 1:
+            self.cast_counts.pop(index, None)
+        else:
+            self.cast_counts[index] = count - 1
+
     def cast(self, time, ready, *, smith_ready=False, hp_low=False, boss=False, early_only=False):
         self.observe_skill_bars(ready, smith_ready=smith_ready)
         if time - self.last_skill < self.skill_cooldown:
@@ -1103,20 +1239,26 @@ class Player:
             self.last_skill = time
             label, x, _, y = SMITH_SKILL
             return Action(f"cast {label}", (x, y))
-        # Smith and Archers remain higher-priority; Hero skills are always
-        # examined from slot 1 through slot 9 on every decision. Hero slot 12
-        # ("skill 9") is saved for the Boss: without a visible Boss health bar
-        # it is skipped without latching, so it fires as soon as the Boss shows.
+        # Outside the early window, Smith and Archers remain higher-priority;
+        # Hero skills are scanned from slot 1 through 9 on every decision.
+        # In auto cast mode, Hero slot 12 ("skill 9") waits for a visible Boss
+        # without latching, so it fires as soon as the Boss shows.
         # During the early battle-entry window (0.25s..0.45s), only Hero slot 4
-        # ("skill 1") is eligible; all other skills keep waiting for 0.45s.
+        # ("skill 1") is eligible. In custom mode it must also be selected and
+        # below its per-battle limit; all other skills still wait for 0.45s.
+        # An explicitly selected slot 12 can cast without a Boss in custom mode.
         for index, (label, x, _, y) in enumerate(SKILLS):
             if early_only and index != EARLY_CAST_SKILL_INDEX:
                 continue
-            if index == BOSS_ONLY_SKILL_INDEX and not boss:
+            if self.cast_mode == "custom":
+                if not self._cast_slot_allowed(index):
+                    continue
+            elif index == BOSS_ONLY_SKILL_INDEX and not boss:
                 continue
             if index in ready and index not in self.skills_used:
                 self.skills_used[index] = 0
                 self.last_skill = time
+                self._record_cast(index)
                 return Action(f"cast {label}", (x, y))
         return None
 
@@ -1202,6 +1344,7 @@ def play(args, target, report, journal):
         else None
     )
     auto_captcha = bool(args.tap and args.auto_captcha)
+    cast_mode = getattr(args, "cast_mode", "auto") or "auto"
     player = Player(
         args.mode,
         report,
@@ -1210,12 +1353,15 @@ def play(args, target, report, journal):
         watch_ads=args.ads,
         skip_waves=skip_tier,
         humanize=use_humanize,
+        cast_mode=cast_mode,
+        cast_plan=getattr(args, "cast_plan", None) if cast_mode == "custom" else None,
     )
+    cast_label = "auto" if cast_mode == "auto" else f"custom({format_cast_plan(player.cast_plan)})"
     vision = Vision(True, skip_tier=skip_tier if is_wave_mode else 0)
     prefix = "TAP" if args.tap else "PREVIEW"
     if args.video:
         frames = replay_frames(args.video)
-        print(f"{prefix} mode={mode_label} source={args.video}", flush=True)
+        print(f"{prefix} mode={mode_label} cast={cast_label} source={args.video}", flush=True)
     else:
         connected_serial = ensure_adb_connected(
             target.adb,
@@ -1227,7 +1373,7 @@ def play(args, target, report, journal):
         target = replace(target, serial=connected_serial)
         frames = adb_frames(target.adb, target.serial, args.seconds, humanize=use_humanize)
         print(
-            f"{prefix} mode={mode_label} emulator={target.emulator} "
+            f"{prefix} mode={mode_label} cast={cast_label} emulator={target.emulator} "
             f"instance={target.instance} ({target.display_name!r}) source={target.serial}",
             flush=True,
         )
@@ -1316,7 +1462,7 @@ def play(args, target, report, journal):
                             # The decision was never sent: release its latch and cooldown,
                             # and require a fresh stable battle before trying again.
                             hero_number = int(action.name.removeprefix("cast skill "))
-                            player.skills_used.pop(len(ARCHER_SKILLS) + hero_number - 1, None)
+                            player.cancel_cast(len(ARCHER_SKILLS) + hero_number - 1)
                             player.last_skill = previous_last_skill
                             player.invalidate_frame(time)
                             report(time, "Hero cast skipped: game is no longer in the foreground")
@@ -1401,6 +1547,15 @@ def main():
                         help="open gold reward ads automatically (default: enabled)")
     parser.add_argument("--auto-captcha", action=argparse.BooleanOptionalAction, default=True,
                         help="solve diamond CAPTCHA automatically when --tap is enabled (default: enabled)")
+    parser.add_argument("--cast-mode", choices=("auto", "custom"), default="auto",
+                        help="skill casting mode: 'auto' preserves original behaviour (including "
+                             "Boss-only slot 12); 'custom' uses --cast-plan")
+    parser.add_argument("--cast-plan", metavar="SPEC",
+                        help="custom cast plan, e.g. 'archer1=3,skill1=2,hero12=inf': each slot "
+                             "(archer1, archer2, skill1..skill9; hero4..hero12 aliases) casts at "
+                             "most the given number of times per battle ('inf' or a bare token = "
+                             "unlimited, 0 = never); slots not listed never cast. "
+                             "Requires --cast-mode custom")
     parser.add_argument("--upgrade-hero", nargs="?", const=GEM_THRESHOLD, type=int, metavar="GEMS",
                         help="upgrade the selected Hero when white gems >= GEMS (default: 50)")
     parser.add_argument("--hero-slot", type=int, choices=range(1, 13), metavar="{1..12}",
@@ -1431,6 +1586,18 @@ def main():
             parser.error(f"{flag_name} must be >= 1")
     if args.seconds < 0 or (args.index is not None and args.index < 0):
         parser.error("--seconds and --index must be nonnegative")
+    if args.cast_mode == "custom" and args.cast_plan is None:
+        parser.error("--cast-mode custom requires --cast-plan "
+                     "(e.g. --cast-plan 'archer1=3,skill1=2,hero12=inf')")
+    if args.cast_mode != "custom" and args.cast_plan is not None:
+        parser.error("--cast-plan requires --cast-mode custom")
+    if args.cast_plan is not None:
+        try:
+            cast_plan = parse_cast_plan(args.cast_plan)
+        except ValueError as exc:
+            parser.error(f"--cast-plan: {exc}")
+        if not cast_plan:
+            parser.error("--cast-plan must select at least one slot with a limit >= 1 or 'inf'")
 
     def report(time, message):
         print(f"{time:6.2f}s  {message}", flush=True)

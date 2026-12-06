@@ -14,6 +14,15 @@ import emulator
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 
+# Battle cast slots offered in custom cast mode, in battle order. Hero skill
+# numbers follow the battle log names; the home-grid Hero slot is shown too
+# (skill1 is Hero slot 4, skill9 is Hero slot 12).
+CAST_GUI_SLOTS = (
+    ("archer1", "Archer 1"),
+    ("archer2", "Archer 2"),
+    *((f"skill{idx}", f"Skill {idx} · ô {idx + 3}") for idx in range(1, 10)),
+)
+
 
 class AutoGCGui:
     def __init__(self, root: tk.Tk):
@@ -39,6 +48,9 @@ class AutoGCGui:
         self.upgrade = tk.StringVar(value="Không nâng cấp")
         self.upgrade_gems = tk.StringVar(value="50")
         self.hero_slot = tk.StringVar(value="3")
+        self.cast_mode = tk.StringVar(value="auto")
+        self.cast_slot_vars = {}
+        self._cast_controls = []
 
         self._style()
         self._build()
@@ -133,6 +145,34 @@ class AutoGCGui:
         ttk.Label(hero_row, text="Ô Hero (1–12)", style="Muted.TLabel").pack(side="left")
         ttk.Combobox(hero_row, textvariable=self.hero_slot, state="readonly", values=tuple(str(n) for n in range(1, 13)), width=5).pack(side="right")
 
+        cast_card = self._card(left, "CAST SKILL TÙY CHỈNH")
+        cast_card.pack(fill="x", pady=(0, 12))
+        ttk.Label(cast_card, text="Chế độ cast skill", style="Muted.TLabel").pack(anchor="w", pady=(10, 5))
+        ttk.Radiobutton(cast_card, text="Tự động (như cũ)", variable=self.cast_mode, value="auto", command=self._sync_cast_controls).pack(anchor="w")
+        ttk.Radiobutton(cast_card, text="Tùy chỉnh theo ô", variable=self.cast_mode, value="custom", command=self._sync_cast_controls).pack(anchor="w", pady=(3, 6))
+        ttk.Label(cast_card, text="Tùy chỉnh: chỉ cast các ô đã chọn, tối đa số lần mỗi trận (nhập ∞ = không giới hạn). Smith khi máu < 50% vẫn như cũ. Nếu chọn Skill 9 (ô Hero 12) thì ô này cast cả ở trận thường.", style="Muted.TLabel", wraplength=310).pack(anchor="w", pady=(0, 8))
+        cast_grid = ttk.Frame(cast_card, style="Card.TFrame")
+        cast_grid.pack(fill="x", pady=(0, 8))
+        for position, (token, label) in enumerate(CAST_GUI_SLOTS):
+            enabled = tk.BooleanVar(value=False)
+            count = tk.StringVar(value="∞")
+            self.cast_slot_vars[token] = (enabled, count)
+            cell = ttk.Frame(cast_grid, style="Card.TFrame")
+            cell.grid(row=position // 2, column=position % 2, sticky="w", padx=(0, 8), pady=2)
+            check = ttk.Checkbutton(cell, text=label, variable=enabled)
+            check.pack(side="left")
+            entry = ttk.Entry(cell, textvariable=count, width=5)
+            entry.pack(side="left", padx=(4, 0))
+            self._cast_controls.extend((check, entry))
+        cast_buttons = ttk.Frame(cast_card, style="Card.TFrame")
+        cast_buttons.pack(fill="x", pady=(0, 10))
+        select_all = ttk.Button(cast_buttons, text="Chọn tất cả ∞", command=self._select_all_cast_slots)
+        select_all.pack(side="left")
+        clear = ttk.Button(cast_buttons, text="Bỏ chọn hết", command=self._clear_cast_slots)
+        clear.pack(side="left", padx=(6, 0))
+        self._cast_controls.extend((select_all, clear))
+        self._sync_cast_controls()
+
         option_card = self._card(left, "TÙY CHỌN")
         option_card.pack(fill="x")
         ttk.Checkbutton(option_card, text="Bật tự giải CAPTCHA", variable=self.captcha_enabled).pack(anchor="w", pady=(10, 4))
@@ -168,6 +208,20 @@ class AutoGCGui:
         frame = ttk.Frame(parent, style="Card.TFrame", padding=(14, 12))
         ttk.Label(frame, text=heading, style="Section.TLabel").pack(anchor="w")
         return frame
+
+    def _sync_cast_controls(self):
+        state = "normal" if self.cast_mode.get() == "custom" else "disabled"
+        for widget in self._cast_controls:
+            widget.configure(state=state)
+
+    def _select_all_cast_slots(self):
+        for enabled, count in self.cast_slot_vars.values():
+            enabled.set(True)
+            count.set("∞")
+
+    def _clear_cast_slots(self):
+        for enabled, _count in self.cast_slot_vars.values():
+            enabled.set(False)
 
     def refresh_instances(self):
         self.status.configure(text="●  Đang dò giả lập...", fg="#f5c36a")
@@ -321,6 +375,28 @@ class AutoGCGui:
             command += ["--upgrade-hero", str(gems), "--hero-slot", self.hero_slot.get()]
         elif self.upgrade.get() == "Tháp":
             command += ["--upgrade-tower", str(gems)]
+        cast_mode = self.cast_mode.get() if getattr(self, "cast_mode", None) else "auto"
+        if cast_mode not in ("auto", "custom"):
+            raise ValueError("Chế độ cast skill phải là Tự động hoặc Tùy chỉnh.")
+        if cast_mode == "custom":
+            parts = []
+            for token, (enabled, count) in (getattr(self, "cast_slot_vars", None) or {}).items():
+                if not enabled.get():
+                    continue
+                text = str(count.get()).strip().lower()
+                if text in ("∞", "inf", "infinity", "unlimited", "*"):
+                    parts.append(f"{token}=inf")
+                    continue
+                try:
+                    limit = int(text)
+                except ValueError:
+                    raise ValueError(f"Số lần cast cho {token} phải là số >= 1 hoặc ∞ (hiện nhập: {count.get()!r}).") from None
+                if limit < 1:
+                    raise ValueError(f"Số lần cast cho {token} phải là số >= 1 hoặc ∞.")
+                parts.append(f"{token}={limit}")
+            if not parts:
+                raise ValueError("Chế độ cast tùy chỉnh: hãy chọn ít nhất 1 ô skill để cast.")
+            command += ["--cast-mode", "custom", "--cast-plan", ",".join(parts)]
         if self.adb_path:
             command += ["--adb", str(self.adb_path)]
         if self.conf_path:
